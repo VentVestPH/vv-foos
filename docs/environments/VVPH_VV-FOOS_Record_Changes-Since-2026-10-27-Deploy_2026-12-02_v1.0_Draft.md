@@ -29,7 +29,7 @@ Klent's last deploy was `6a5feac` (PR #9, 2026-10-27 08:25 +08:00). John Buena t
 
 ## Open points
 
-1. **`admin-users` may be out of date.** Edge Functions are not deployed by the workflow. The live function is version 2, updated 2026-10-30 11:19 UTC. John's `update` and `create` commits are stamped 11:28 and 11:29 UTC. The timestamps suggest live has an older body, so the Users page edit and add actions may fail. Not confirmed against the deployed source. Fix: `supabase functions deploy admin-users --project-ref hilieyehhecrlccdveta`, after asking John whether he already did.
+1. **`admin-users` redeployed 2026-12-02 04:36 UTC (resolved).** Edge Functions are not deployed by the workflow. The live function was version 2, updated 2026-10-30 11:19 UTC, about 9 minutes before John's `update` and `create` commits (11:28 and 11:29 UTC), so it probably lacked them. Klent ran `supabase functions deploy admin-users --project-ref hilieyehhecrlccdveta --use-api` from `develop` at `24b95fe`. Live is now version 3, ACTIVE. The Users page edit and add actions were not tested against it.
 2. **No browser tests ran.** The integration job is manual (`workflow_dispatch`). CI covered static checks, build, guards and unit tests only. About 6,000 lines of list and record UI have had no Playwright run.
 3. **`requisition_search` is unmeasured.** It is a correlated aggregate per candidate over 73,023 candidates. It costs nothing when unreferenced, but a search that uses it has not been timed.
 4. **Cloudflare build result not checked.** GitHub shows only that each push triggered it.
