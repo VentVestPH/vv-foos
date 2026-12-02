@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useListReturnHref, useRecordSiblings } from '../../../lib/listReturn';
 import { candidateNeighbours, type CandidateNeighbours } from './candidateSiblings';
 import { RecordPager } from '../../../components/ui/RecordPager';
+import { ReturnToSearch } from '../../../components/ui/ReturnToSearch';
 import { RecordSkeleton } from '../../../components/ui/RecordSkeleton';
 import { SectionSettingsDialog } from '../../../components/ui/SectionSettingsDialog';
 import { useMinimumVisible } from '../../../hooks/useMinimumVisible';
@@ -1151,11 +1152,14 @@ export function CandidateRecordPage() {
       title={personName(person)}
       icon={<PersonIcon size={32} />}
       headerActions={
-        <SettingsButton
-          label="Section settings"
-          title="Choose which sections appear"
-          onClick={() => setSettingsOpen(true)}
-        />
+        <>
+          <ReturnToSearch />
+          <SettingsButton
+            label="Section settings"
+            title="Choose which sections appear"
+            onClick={() => setSettingsOpen(true)}
+          />
+        </>
       }
       titleExtras={
         <>

@@ -120,7 +120,7 @@ test.describe('the candidate list pages in the database, not the browser', () =>
     expect(
       await rows.count(),
       'a filtered page still shows at most one page of rows',
-    ).toBeLessThanOrEqual(20);
+    ).toBeLessThanOrEqual(100);
   });
 });
 

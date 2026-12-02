@@ -23,6 +23,12 @@ export function useListLink() {
   );
 }
 
+export function useListReturnUrl(): string | null {
+  const location = useLocation();
+  const state = location.state as ListReturnState | null;
+  return state?.listUrl ?? null;
+}
+
 export function useListReturnHref(fallback: string): string {
   const location = useLocation();
   const state = location.state as ListReturnState | null;

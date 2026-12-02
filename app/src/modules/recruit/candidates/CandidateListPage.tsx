@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { useListLink } from '../../../lib/listReturn';
-import { useSubmittedSearch, searchWords } from '../../../lib/quickSearch';
+import { searchWords } from '../../../lib/quickSearch';
+import { useListUrlState } from '../../../lib/listUrlState';
 import { candidateSearchHints } from '../../../lib/searchHints';
 import { EMPTY_CELL } from '../../../lib/format';
 import { useRole, useSession } from '../../../auth/SessionProvider';
@@ -9,6 +10,8 @@ import { Button } from '../../../components/ui/Button';
 import { ListPage } from '../../../components/ui/ListPage';
 import { Table, CappedCell, type TableColumn } from '../../../components/ui/Table';
 import { Pager } from '../../../components/ui/Pager';
+import { usePageSizePref, type PageSizeChoice } from '../../../hooks/usePageSizePref';
+import { useRecordSearch } from '../../../hooks/useRecordSearch';
 import { Skeleton } from '../../../components/ui/Skeleton';
 import { ColumnSettingsDialog } from '../../../components/ui/ColumnSettingsDialog';
 import { SettingsButton } from '../../../components/ui/SettingsButton';
@@ -22,7 +25,6 @@ import { useLatestOnly } from '../../../lib/useLatestOnly';
 import {
   type Application,
   type Requisition,
-  type SortState,
   errMsg,
   fmtDate,
 } from '../lib';
@@ -47,7 +49,18 @@ import {
 import { CandidateBulkActions } from './CandidateBulkActions';
 import { CandidateFilterRail } from './CandidateFilterRail';
 
-const CANDIDATE_PAGE_SIZE = 20;
+const CANDIDATE_FILTER_PARAMS: { [K in keyof CandFilters]: string } = {
+  firstName: 'first_name',
+  lastName: 'last_name',
+  statusId: 'status',
+  sourcerGrade: 'sourcer_grade',
+  managerGrade: 'manager_grade',
+  sourceId: 'source_id',
+  sourcerId: 'sourcer_id',
+  dateFrom: 'date_from',
+  dateTo: 'date_to',
+};
+const DEFAULT_PAGE_CHOICE: PageSizeChoice = '100';
 const EXPORT_PAGE_SIZE = 1000;
 const EXPORT_ROW_CAP = 10000;
 const APP_LOOKUP_CHUNK = 200;
@@ -86,27 +99,39 @@ export function CandidateListPage() {
   const canImport = !mobile && (canAdd || role === 'sourcer');
   const lookups = useLookups();
   const savedViews = useSavedViews('candidate', true);
-  const [params] = useSearchParams();
-
   const {
     input: searchInput,
     setInput: setSearchInput,
     term: search,
-    submit: submitSearch,
-  } = useSubmittedSearch();
-
-  const [filters, setFilters] = useState<CandFilters>(() => ({
-    firstName: params.get('first_name') ?? '',
-    lastName: params.get('last_name') ?? '',
-    statusId: params.get('status') ?? '',
-    sourcerGrade: params.get('sourcer_grade') ?? '',
-    managerGrade: params.get('manager_grade') ?? '',
-    sourceId: params.get('source_id') ?? '',
-    sourcerId: params.get('sourcer_id') ?? '',
-    dateFrom: params.get('date_from') ?? '',
-    dateTo: params.get('date_to') ?? '',
-  }));
-  const [sort, setSort] = useState<SortState | null>(null);
+    submit,
+    filters,
+    setFilters: setUrlFilters,
+    sort,
+    setSort,
+    page,
+    setPage,
+    params,
+    hasCriteria,
+    criteria,
+    searchHref,
+  } = useListUrlState(EMPTY_FILTERS, CANDIDATE_FILTER_PARAMS);
+  const [searched, setSearched] = useState(false);
+  const submitSearch = useCallback(
+    (next: string) => {
+      setSearched(true);
+      submit(next);
+    },
+    [submit],
+  );
+  const setFilters = useCallback(
+    (next: CandFilters) => {
+      setSearched(true);
+      setUrlFilters(next);
+    },
+    [setUrlFilters],
+  );
+  const pageSize = usePageSizePref('candidates', DEFAULT_PAGE_CHOICE);
+  const pageRows = pageSize.rows;
   const [columnOrder, setColumnOrder] = useState<string[]>(ALL_COLUMN_KEYS);
   const [hiddenCols, setHiddenCols] = useState<string[]>(
     ALL_COLUMN_KEYS.filter((k) => !DEFAULT_COLUMN_KEYS.includes(k)),
@@ -122,7 +147,6 @@ export function CandidateListPage() {
   const [apps, setApps] = useState<Application[]>([]);
   const [reqs, setReqs] = useState<Requisition[]>([]);
   const [total, setTotal] = useState<number | null>(null);
-  const [page, setPage] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [commentEdit, setCommentEdit] = useState<CandidateListRow | null>(null);
   const [commentDraft, setCommentDraft] = useState('');
@@ -177,18 +201,18 @@ export function CandidateListPage() {
   const load = useCallback(async () => {
     const isCurrent = beginLoad();
     try {
-      const start = page * CANDIDATE_PAGE_SIZE;
+      const start = page * pageRows;
       const { data, error: listErr } = await applyFilters(candidateBaseQuery()).range(
         start,
-        start + CANDIDATE_PAGE_SIZE - 1,
+        start + pageRows - 1,
       );
       if (listErr) throw new Error(listErr.message);
 
       if (!isCurrent()) return;
-      const pageRows = data ?? [];
-      setProfiles(pageRows);
+      const listRows = data ?? [];
+      setProfiles(listRows);
 
-      const personIds = pageRows.map((r) => r.person_id);
+      const personIds = listRows.map((r) => r.person_id);
       if (personIds.length === 0) {
         setApps([]);
         setReqs([]);
@@ -196,38 +220,42 @@ export function CandidateListPage() {
         return;
       }
 
-      const { data: appRows, error: appErr } = await supabase
-        .from('applications')
-        .select('*')
-        .in('person_id', personIds);
-      if (appErr) throw new Error(appErr.message);
+      const appRows: Application[] = [];
+      for (let i = 0; i < personIds.length; i += APP_LOOKUP_CHUNK) {
+        const { data: chunk, error: appErr } = await supabase
+          .from('applications')
+          .select('*')
+          .in('person_id', personIds.slice(i, i + APP_LOOKUP_CHUNK));
+        if (appErr) throw new Error(appErr.message);
+        appRows.push(...(chunk ?? []));
+      }
       if (!isCurrent()) return;
-      setApps(appRows ?? []);
+      setApps(appRows);
 
-      const reqIds = [...new Set((appRows ?? []).map((a) => a.requisition_id))];
+      const reqIds = [...new Set(appRows.map((a) => a.requisition_id))];
       if (reqIds.length === 0) {
         setReqs([]);
         setError(null);
         return;
       }
-      const { data: reqRows, error: reqErr } = await supabase
-        .from('requisitions')
-        .select('*')
-        .in('id', reqIds);
-      if (reqErr) throw new Error(reqErr.message);
+      const reqRows: Requisition[] = [];
+      for (let i = 0; i < reqIds.length; i += APP_LOOKUP_CHUNK) {
+        const { data: chunk, error: reqErr } = await supabase
+          .from('requisitions')
+          .select('*')
+          .in('id', reqIds.slice(i, i + APP_LOOKUP_CHUNK));
+        if (reqErr) throw new Error(reqErr.message);
+        reqRows.push(...(chunk ?? []));
+      }
       if (!isCurrent()) return;
-      setReqs(reqRows ?? []);
+      setReqs(reqRows);
       setError(null);
     } catch (e) {
       setError(errMsg(e));
     } finally {
       if (isCurrent()) setLoading(false);
     }
-  }, [applyFilters, page, beginLoad]);
-
-  useEffect(() => {
-    setPage(0);
-  }, [filters, search, sort]);
+  }, [applyFilters, page, pageRows, beginLoad]);
 
   const beginCount = useLatestOnly();
 
@@ -251,8 +279,8 @@ export function CandidateListPage() {
   }, [refreshCount]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (pageSize.ready) void load();
+  }, [load, pageSize.ready]);
 
   const reloadAll = useCallback(async () => {
     await load();
@@ -544,19 +572,19 @@ export function CandidateListPage() {
 
   const pageCount =
     total === null
-      ? page + (profiles.length === CANDIDATE_PAGE_SIZE ? 2 : 1)
-      : Math.max(1, Math.ceil(total / CANDIDATE_PAGE_SIZE));
+      ? page + (profiles.length === pageRows ? 2 : 1)
+      : Math.max(1, Math.ceil(total / pageRows));
   const pager = {
     page,
     setPage,
     pageCount,
     total,
     totalPending: total === null,
-    from: profiles.length === 0 ? 0 : page * CANDIDATE_PAGE_SIZE + 1,
+    from: profiles.length === 0 ? 0 : page * pageRows + 1,
     to:
       total === null
-        ? page * CANDIDATE_PAGE_SIZE + profiles.length
-        : Math.min(total, (page + 1) * CANDIDATE_PAGE_SIZE),
+        ? page * pageRows + profiles.length
+        : Math.min(total, (page + 1) * pageRows),
     pageRows: rows,
   };
 
@@ -569,24 +597,77 @@ export function CandidateListPage() {
     [filters, visibleCols, sort],
   );
 
-  const applyView = useCallback((state: ViewState) => {
-    setFilters({ ...EMPTY_FILTERS, ...(state.filters as Partial<CandFilters>) });
+  const applyColumns = useCallback((state: ViewState) => {
     if (state.columns.length > 0) {
       const saved = state.columns.filter((k) => ALL_COLUMN_KEYS.includes(k));
       setColumnOrder([...saved, ...ALL_COLUMN_KEYS.filter((k) => !saved.includes(k))]);
       setHiddenCols(ALL_COLUMN_KEYS.filter((k) => !saved.includes(k)));
     }
-    setSort(state.sort);
   }, []);
+
+  const applyViewState = useCallback(
+    (state: ViewState) => {
+      setUrlFilters({ ...EMPTY_FILTERS, ...(state.filters as Partial<CandFilters>) });
+      applyColumns(state);
+      setSort(state.sort);
+    },
+    [setUrlFilters, applyColumns, setSort],
+  );
+
+  const applyView = useCallback(
+    (state: ViewState) => {
+      setSearched(true);
+      applyViewState(state);
+    },
+    [applyViewState],
+  );
 
   const initialViewApplied = useRef(false);
   const { initialView } = savedViews;
   useEffect(() => {
     if (initialViewApplied.current || initialView === undefined) return;
     initialViewApplied.current = true;
-    if (initialView === null || params.toString() !== '') return;
-    applyView(initialView.state);
-  }, [initialView, params, applyView]);
+    if (initialView === null) return;
+    if (params.toString() !== '') applyColumns(initialView.state);
+    else applyViewState(initialView.state);
+  }, [initialView, params, applyColumns, applyViewState]);
+
+  const changePageSize = useCallback(
+    (choice: PageSizeChoice) => {
+      pageSize.save(choice);
+      setPage(0);
+    },
+    [pageSize, setPage],
+  );
+
+  const searchLabel = useMemo(() => {
+    const parts: string[] = [];
+    if (search.trim()) parts.push(`"${search.trim()}"`);
+    if (filters.firstName) parts.push(`First name: ${filters.firstName}`);
+    if (filters.lastName) parts.push(`Last name: ${filters.lastName}`);
+    if (filters.statusId) {
+      parts.push(`Status: ${lookups.statuses.find((x) => x.id === filters.statusId)?.label ?? filters.statusId}`);
+    }
+    if (filters.sourcerGrade) parts.push(`Sourcer grade: ${filters.sourcerGrade}`);
+    if (filters.managerGrade) parts.push(`Manager grade: ${filters.managerGrade}`);
+    if (filters.sourceId) {
+      parts.push(`Source: ${lookups.sources.find((x) => x.id === filters.sourceId)?.name ?? filters.sourceId}`);
+    }
+    if (filters.sourcerId) {
+      parts.push(`Sourcer: ${lookups.staff.find((x) => x.id === filters.sourcerId)?.full_name ?? filters.sourcerId}`);
+    }
+    if (filters.dateFrom) parts.push(`From ${filters.dateFrom}`);
+    if (filters.dateTo) parts.push(`To ${filters.dateTo}`);
+    return `Candidates: ${parts.join(' · ')}`;
+  }, [search, filters, lookups.statuses, lookups.sources, lookups.staff]);
+
+  useRecordSearch({
+    type: 'candidate_search',
+    active: searched && hasCriteria && !lookups.loading,
+    criteria,
+    href: searchHref,
+    label: searchLabel,
+  });
 
   const columnHeader = useMemo(
     () => new Map(COLUMN_DEFS.map((c) => [c.key, c.header])),
@@ -683,6 +764,8 @@ export function CandidateListPage() {
         page={pager.page}
         pageCount={pager.pageCount}
         onPage={pager.setPage}
+        sizeChoice={pageSize.choice}
+        onSizeChange={changePageSize}
       />
 
       {showSkeleton ? (
@@ -716,6 +799,8 @@ export function CandidateListPage() {
         page={pager.page}
         pageCount={pager.pageCount}
         onPage={pager.setPage}
+        sizeChoice={pageSize.choice}
+        onSizeChange={changePageSize}
       />
 
       {settingsOpen && (

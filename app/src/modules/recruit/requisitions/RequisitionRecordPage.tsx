@@ -30,6 +30,7 @@ import {
 } from '../components/engagement';
 import { realtimeChannel } from '../../../lib/realtimeChannel';
 import { useListReturnHref } from '../../../lib/listReturn';
+import { ReturnToSearch } from '../../../components/ui/ReturnToSearch';
 import { useMinimumVisible } from '../../../hooks/useMinimumVisible';
 import { usePrintRecord } from '../../../hooks/usePrintRecord';
 import { RecordSkeleton } from '../../../components/ui/RecordSkeleton';
@@ -768,11 +769,14 @@ export function RequisitionRecordPage() {
         { label: req.display_code },
       ]}
       headerActions={
-        <SettingsButton
-          label="Section settings"
-          title="Choose which sections appear"
-          onClick={() => setSettingsOpen(true)}
-        />
+        <>
+          <ReturnToSearch />
+          <SettingsButton
+            label="Section settings"
+            title="Choose which sections appear"
+            onClick={() => setSettingsOpen(true)}
+          />
+        </>
       }
       titleExtras={
         <>
