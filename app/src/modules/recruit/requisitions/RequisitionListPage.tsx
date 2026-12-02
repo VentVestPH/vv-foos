@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { useListLink } from '../../../lib/listReturn';
-import { useSubmittedSearch } from '../../../lib/quickSearch';
+import { useListUrlState } from '../../../lib/listUrlState';
 import { requisitionSearchHints } from '../../../lib/searchHints';
 import { useRole, useSession } from '../../../auth/SessionProvider';
 import { REQUISITION_STATUSES } from '../../../lib/database.types';
@@ -15,7 +15,8 @@ import { ListPage } from '../../../components/ui/ListPage';
 import { FilterFoot, FilterGroup } from '../../../components/ui/FilterGroup';
 import { Table, CappedCell, type TableColumn } from '../../../components/ui/Table';
 import { Pager } from '../../../components/ui/Pager';
-import { usePageSizePref } from '../../../hooks/usePageSizePref';
+import { usePageSizePref, type PageSizeChoice } from '../../../hooks/usePageSizePref';
+import { useRecordSearch } from '../../../hooks/useRecordSearch';
 import { Skeleton } from '../../../components/ui/Skeleton';
 import { Briefcase as BriefcaseIcon, Plus, User as PersonIcon } from 'lucide-react';
 import type { Database, RequisitionStatus } from '../../../lib/database.types';
@@ -28,7 +29,7 @@ type RequisitionListRow = Omit<
   Database['public']['Views']['requisition_list']['Row'],
   'search_text'
 >;
-import { REQ_ACTION_LABELS, REQ_TRANSITIONS, type SortState, errMsg, fmtDate } from '../lib';
+import { REQ_ACTION_LABELS, REQ_TRANSITIONS, errMsg, fmtDate } from '../lib';
 import { useMinimumVisible } from '../../../hooks/useMinimumVisible';
 import { ColumnSettingsDialog } from '../../../components/ui/ColumnSettingsDialog';
 import { SettingsButton } from '../../../components/ui/SettingsButton';
@@ -55,6 +56,15 @@ const EMPTY_FILTERS: ReqFilters = {
   location: '',
   dateFrom: '',
   dateTo: '',
+};
+
+const REQ_FILTER_PARAMS: { [K in keyof ReqFilters]: string } = {
+  status: 'status',
+  companyId: 'company_id',
+  ownerId: 'owner_id',
+  location: 'location',
+  dateFrom: 'date_from',
+  dateTo: 'date_to',
 };
 
 const REQ_EXPORT_PAGE_SIZE = 1000;
@@ -143,24 +153,38 @@ export function RequisitionListPage() {
   const mobile = useIsMobile();
   const lookups = useLookups();
   const savedViews = useSavedViews('requisition', true);
-  const [params] = useSearchParams();
-
   const {
     input: searchInput,
     setInput: setSearchInput,
     term: searchTerm,
-    submit: submitSearch,
-  } = useSubmittedSearch();
+    submit,
+    filters,
+    setFilters: setUrlFilters,
+    sort,
+    setSort,
+    page,
+    setPage,
+    params,
+    hasCriteria,
+    criteria,
+    searchHref,
+  } = useListUrlState(EMPTY_FILTERS, REQ_FILTER_PARAMS);
+  const [searched, setSearched] = useState(false);
+  const submitSearch = useCallback(
+    (next: string) => {
+      setSearched(true);
+      submit(next);
+    },
+    [submit],
+  );
+  const setFilters = useCallback(
+    (next: ReqFilters) => {
+      setSearched(true);
+      setUrlFilters(next);
+    },
+    [setUrlFilters],
+  );
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [filters, setFilters] = useState<ReqFilters>(() => ({
-    status: params.get('status') ?? '',
-    companyId: params.get('company_id') ?? '',
-    ownerId: params.get('owner_id') ?? '',
-    location: params.get('location') ?? '',
-    dateFrom: params.get('date_from') ?? '',
-    dateTo: params.get('date_to') ?? '',
-  }));
-  const [sort, setSort] = useState<SortState | null>(null);
   const [columnOrder, setColumnOrder] = useState<string[]>(ALL_COLUMN_KEYS);
   const [hiddenCols, setHiddenCols] = useState<string[]>([]);
   const visibleCols = useMemo(
@@ -171,7 +195,6 @@ export function RequisitionListPage() {
   const [reqs, setReqs] = useState<RequisitionListRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(0);
   const pageSize = usePageSizePref('requisitions');
   const reqPageRows = pageSize.rows;
   const [error, setError] = useState<string | null>(null);
@@ -226,10 +249,6 @@ export function RequisitionListPage() {
       if (isCurrent()) setLoading(false);
     }
   }, [applyReqFilters, page, beginLoad, reqPageRows]);
-
-  useEffect(() => {
-    setPage(0);
-  }, [filters, searchTerm, sort, reqPageRows]);
 
   useEffect(() => {
     if (pageSize.ready) void loadPage();
@@ -447,24 +466,72 @@ export function RequisitionListPage() {
     [filters, visibleCols, sort],
   );
 
-  const applyView = useCallback((state: ViewState) => {
-    setFilters({ ...EMPTY_FILTERS, ...(state.filters as Partial<ReqFilters>) });
+  const applyColumns = useCallback((state: ViewState) => {
     if (state.columns.length > 0) {
       const rest = ALL_COLUMN_KEYS.filter((key) => !state.columns.includes(key));
       setColumnOrder([...state.columns, ...rest]);
       setHiddenCols(rest);
     }
-    setSort(state.sort);
   }, []);
+
+  const applyViewState = useCallback(
+    (state: ViewState) => {
+      setUrlFilters({ ...EMPTY_FILTERS, ...(state.filters as Partial<ReqFilters>) });
+      applyColumns(state);
+      setSort(state.sort);
+    },
+    [setUrlFilters, applyColumns, setSort],
+  );
+
+  const applyView = useCallback(
+    (state: ViewState) => {
+      setSearched(true);
+      applyViewState(state);
+    },
+    [applyViewState],
+  );
 
   const initialViewApplied = useRef(false);
   const { initialView } = savedViews;
   useEffect(() => {
     if (initialViewApplied.current || initialView === undefined) return;
     initialViewApplied.current = true;
-    if (initialView === null || params.toString() !== '') return;
-    applyView(initialView.state);
-  }, [initialView, params, applyView]);
+    if (initialView === null) return;
+    if (params.toString() !== '') applyColumns(initialView.state);
+    else applyViewState(initialView.state);
+  }, [initialView, params, applyColumns, applyViewState]);
+
+  const changePageSize = useCallback(
+    (choice: PageSizeChoice) => {
+      pageSize.save(choice);
+      setPage(0);
+    },
+    [pageSize, setPage],
+  );
+
+  const searchLabel = useMemo(() => {
+    const parts: string[] = [];
+    if (searchTerm.trim()) parts.push(`"${searchTerm.trim()}"`);
+    if (filters.status) parts.push(`Status: ${filters.status}`);
+    if (filters.companyId) {
+      parts.push(`Company: ${lookups.companies.find((x) => x.id === filters.companyId)?.name ?? filters.companyId}`);
+    }
+    if (filters.ownerId) {
+      parts.push(`Owner: ${lookups.staff.find((x) => x.id === filters.ownerId)?.full_name ?? filters.ownerId}`);
+    }
+    if (filters.location) parts.push(`Location: ${filters.location}`);
+    if (filters.dateFrom) parts.push(`From ${filters.dateFrom}`);
+    if (filters.dateTo) parts.push(`To ${filters.dateTo}`);
+    return `Requisitions: ${parts.join(' · ')}`;
+  }, [searchTerm, filters, lookups.companies, lookups.staff]);
+
+  useRecordSearch({
+    type: 'requisition_search',
+    active: searched && hasCriteria && !lookups.loading,
+    criteria,
+    href: searchHref,
+    label: searchLabel,
+  });
 
   const exportColumns = visibleCols
     .map((key) => COLUMN_DEFS.find((c) => c.key === key))
@@ -717,7 +784,7 @@ export function RequisitionListPage() {
         pageCount={pager.pageCount}
         onPage={pager.setPage}
         sizeChoice={pageSize.choice}
-        onSizeChange={pageSize.save}
+        onSizeChange={changePageSize}
       />
 
       {showSkeleton ? (
@@ -749,7 +816,7 @@ export function RequisitionListPage() {
         pageCount={pager.pageCount}
         onPage={pager.setPage}
         sizeChoice={pageSize.choice}
-        onSizeChange={pageSize.save}
+        onSizeChange={changePageSize}
       />
       {settingsOpen && (
         <ColumnSettingsDialog

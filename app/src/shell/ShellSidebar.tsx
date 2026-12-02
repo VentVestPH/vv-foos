@@ -13,6 +13,7 @@ import {
   FileText as RecordIcon,
   History as HistoryIcon,
   Handshake as DealIcon,
+  Search as SearchIcon,
   Settings as GearIcon,
   User as PersonIcon,
 } from 'lucide-react';
@@ -25,6 +26,8 @@ const RECENT_ICONS: Record<string, typeof PersonIcon> = {
   company: CompanyIcon,
   contact: ContactIcon,
   deal: DealIcon,
+  candidate_search: SearchIcon,
+  requisition_search: SearchIcon,
 };
 
 export function ShellSidebar() {
@@ -214,7 +217,7 @@ export function ShellSidebar() {
               compact
               icon={<HistoryIcon size={32} />}
               title="Nothing viewed yet"
-              hint="Records you open will appear here."
+              hint="Records you open and searches you run will appear here."
             />
           ) : (
             <div className="fo-recent-list fo-scroll-shade" ref={recentListRef}>

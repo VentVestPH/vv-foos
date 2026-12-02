@@ -14,21 +14,21 @@ export const PAGE_SIZE_CHOICES: { value: PageSizeChoice; label: string }[] = [
 const ALL_ROWS_CAP = 1000;
 const DEFAULT_CHOICE: PageSizeChoice = '25';
 
-function readChoice(value: unknown): PageSizeChoice {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return DEFAULT_CHOICE;
+function readChoice(value: unknown, fallback: PageSizeChoice): PageSizeChoice {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return fallback;
   const raw = (value as Record<string, unknown>).size;
-  return PAGE_SIZE_CHOICES.some((c) => c.value === raw) ? (raw as PageSizeChoice) : DEFAULT_CHOICE;
+  return PAGE_SIZE_CHOICES.some((c) => c.value === raw) ? (raw as PageSizeChoice) : fallback;
 }
 
 function pageSizeRows(choice: PageSizeChoice): number {
   return choice === 'all' ? ALL_ROWS_CAP : Number(choice);
 }
 
-export function usePageSizePref(scope: string) {
+export function usePageSizePref(scope: string, fallback: PageSizeChoice = DEFAULT_CHOICE) {
   const { staff } = useSession();
   const staffId = staff?.id ?? null;
   const key = `ui.pageSize.${scope}`;
-  const [choice, setChoice] = useState<PageSizeChoice>(DEFAULT_CHOICE);
+  const [choice, setChoice] = useState<PageSizeChoice>(fallback);
   const [ready, setReady] = useState(false);
   const rowIdRef = useRef<string | null>(null);
   const changedRef = useRef(false);
@@ -52,14 +52,14 @@ export function usePageSizePref(scope: string) {
       .then(({ data }) => {
         if (cancelled) return;
         rowIdRef.current = data?.id ?? null;
-        if (!changedRef.current) setChoice(readChoice(data?.value));
+        if (!changedRef.current) setChoice(readChoice(data?.value, fallback));
         setReady(true);
       });
     queueRef.current = Promise.resolve(loaded).then(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [staffId, key]);
+  }, [staffId, key, fallback]);
 
   const save = useCallback(
     (next: PageSizeChoice) => {
